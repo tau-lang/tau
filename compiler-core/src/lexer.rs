@@ -90,8 +90,11 @@ impl<'a> Lexer<'a> {
             }
             '/' => {
                 if self.matchc('/') {
-                    while self.is_non_empty() && self.peek().unwrap() != '\n' {
-                        self.advance();
+                    while self.is_non_empty() {
+                        // Comment ends at new line
+                        if self.advance().unwrap() == '\n' {
+                            break;
+                        }
                     }
                     self.skip_space();
                     return self.scan_token();
@@ -227,20 +230,54 @@ impl<'a> Lexer<'a> {
     /// Parses a single string.
     fn string(&mut self) -> Result<TokenType> {
         self.start = self.chars.offset();
-        while self.is_non_empty() && self.peek().unwrap() != '"' {
-            self.advance();
+
+        let mut value = String::new();
+
+        while let Some(ch) = self.advance() {
+            match ch {
+                '"' => return Ok(TokenType::String(value)),
+
+                '\n' => {
+                    return error(diagnostic("unclosed string literal", self.source()));
+                }
+
+                '\\' => value.push(self.escaped()?),
+
+                ch => value.push(ch),
+            }
         }
 
-        let view = self
-            .view()
-            .replace("\\n", "\n")
-            .replace("\\t", "\t")
-            .replace("\\\"", "\"");
-        // The enclosing ".
-        self.advance()
-            .ok_or_else(|| Error::new(diagnostic("unclosed string literal", self.source())))?;
+        error(diagnostic("unclosed string literal", self.source()))
+    }
 
-        Ok(TokenType::String(view))
+    fn escaped(&mut self) -> Result<char> {
+        let escaped = match self.advance() {
+            Some(ch) => ch,
+            None => {
+                return error(diagnostic("unclosed string literal", self.source()));
+            }
+        };
+
+        match escaped {
+            'n' => Ok('\n'),
+            'r' => Ok('\r'),
+            't' => Ok('\t'),
+            '0' => Ok('\0'),
+            '\\' => Ok('\\'),
+            '"' => Ok('"'),
+            c => {
+                while let Some(ch) = self.advance() {
+                    if matches!(ch, '"' | '\n') {
+                        break;
+                    }
+                }
+
+                error(diagnostic(
+                    format!("unknown escape character '\\{}'", c),
+                    self.source(),
+                ))
+            }
+        }
     }
 
     fn matchc(&mut self, c: char) -> bool {
@@ -313,7 +350,11 @@ impl<'a> Iterator for Lexer<'a> {
 
     fn next(&mut self) -> Option<Self::Item> {
         if self.is_non_empty() {
-            Some(self.scan_token())
+            let result = self.scan_token();
+            if result.is_err() {
+                self.skip_space();
+            }
+            Some(result)
         } else {
             None
         }

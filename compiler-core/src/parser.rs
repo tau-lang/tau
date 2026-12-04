@@ -15,7 +15,10 @@ use crate::{
     type_::{Type, prelude::*},
 };
 use codespan_reporting::diagnostic::Diagnostic;
-use std::{iter::Iterator, sync::Arc};
+use std::{
+    iter::{Iterator, Peekable},
+    sync::Arc,
+};
 use symbol_table::GlobalSymbol;
 
 /// Pratt parser inspired after the following block post:
@@ -23,14 +26,7 @@ use symbol_table::GlobalSymbol;
 pub struct Parser<I: Iterator<Item = Result<Token>>> {
     /// The token iterator. This is generally the Lexer, but by making it
     /// generic, we allow any type of token iterator.
-    tokens: I,
-    /// All declaration's that we parsed are added to this collection.
-    declarations: Vec<UntypedDecl>,
-    /// The last token that the parser read. This is used for the peek() method.
-    /// Why do we implement peek() ourself and don't use Peekable instead? The
-    /// issue with Peekable is, that it does not propagate the errors, which is
-    /// essential for the parser.
-    last: Option<Token>,
+    tokens: Peekable<I>,
 }
 
 impl<I> Parser<I>
@@ -49,9 +45,7 @@ where
     /// ```
     pub fn new(tokens: I) -> Parser<I> {
         Parser {
-            tokens,
-            declarations: Vec::new(),
-            last: None,
+            tokens: tokens.peekable(),
         }
     }
 
@@ -75,11 +69,22 @@ where
     /// assert_eq!(ast.len(), 1);
     /// ```
     pub fn parse(mut self) -> Result<Vec<UntypedDecl>> {
+        let mut declarations = Vec::new();
+        let mut errors = Error::default();
         while self.has_next() {
-            let declaration = self.decl()?;
-            self.declarations.push(declaration);
+            match self.decl() {
+                Ok(declaration) => declarations.push(declaration),
+                Err(error) => {
+                    errors.extend(error);
+                    self.unwind_decl();
+                }
+            }
         }
-        Ok(self.declarations)
+        if errors.is_empty() {
+            Ok(declarations)
+        } else {
+            Err(errors)
+        }
     }
 
     /// Parses a single declaration, starting at the current position.
@@ -118,7 +123,7 @@ where
             TokenType::Import => self.decl_import(token),
             TokenType::Struct => self.decl_struct(token),
             token_type => error(diagnostic(
-                format!("found {:?} expected declaration", token_type),
+                format!("found {} expected declaration", token_type),
                 &token,
             )),
         }
@@ -221,29 +226,32 @@ where
     }
 
     fn decl_body(&mut self) -> Result<(Vec<UntypedStmt>, Source)> {
-        let mut body = Vec::new();
-        let source = if self.peek()?.token_type() == &TokenType::BraceLeft {
+        let has_brace = self.peek()?.token_type() == &TokenType::BraceLeft;
+        if has_brace {
             let start = self.consume(&TokenType::BraceLeft)?;
-            while *with_source(self.peek(), &start)?.token_type() != TokenType::BraceRight {
-                body.push(self.stmt()?);
-            }
+            let body = self.stmt_list()?;
             let end = with_source(self.consume(&TokenType::BraceRight), &start)?;
-            start.merge(&end)
+            Ok((body, start.merge(&end)))
         } else {
-            let start = self.consume(&TokenType::Set)?;
-            if *with_source(self.peek(), &start)?.token_type() == TokenType::Let {
-                let open = self.advance()?;
-                while *self.peek()?.token_type() != TokenType::In {
-                    body.push(self.stmt_let(true)?);
-                }
-                with_source(self.consume(&TokenType::In), &open)?;
+            self.decl_expr_body()
+        }
+    }
+
+    fn decl_expr_body(&mut self) -> Result<(Vec<UntypedStmt>, Source)> {
+        let start = self.consume(&TokenType::Set)?;
+        let mut body = Vec::new();
+        let has_let = *with_source(self.peek(), &start)?.token_type() == TokenType::Let;
+        if has_let {
+            let open = self.advance()?;
+            while *with_source(self.peek(), &open)?.token_type() != TokenType::In {
+                body.push(self.stmt_let(true)?);
             }
-            let value = self.expr()?;
-            let source = value.source();
-            body.push(return_(Some(value), source));
-            start.source().merge(source)
-        };
-        Ok((body, source))
+            with_source(self.consume(&TokenType::In), &open)?;
+        }
+        let value = self.expr()?;
+        let source = value.source();
+        body.push(return_(Some(value), source));
+        Ok((body, start.source().merge(source)))
     }
 
     fn decl_import(&mut self, start: Token) -> Result<UntypedDecl> {
@@ -346,7 +354,7 @@ where
     /// - Expression statements like function calls
     /// - Return (not fully implemented)
     /// - Break (not fully implemented)
-    /// - For (syntax may change)
+    /// - For (syntax will change)
     pub fn stmt(&mut self) -> Result<UntypedStmt> {
         let peek = self.peek()?;
         match peek.token_type() {
@@ -388,10 +396,21 @@ where
 
     fn stmt_list(&mut self) -> Result<Vec<UntypedStmt>> {
         let mut statements = Vec::new();
-        while *self.peek()?.token_type() != TokenType::BraceRight {
-            statements.push(self.stmt()?);
+        let mut errors = Error::default();
+        while self.has_next() && *self.peek()?.token_type() != TokenType::BraceRight {
+            match self.stmt() {
+                Ok(statement) => statements.push(statement),
+                Err(error) => {
+                    errors.extend(error);
+                    self.unwind_stmt();
+                }
+            }
         }
-        Ok(statements)
+        if errors.is_empty() {
+            Ok(statements)
+        } else {
+            Err(errors)
+        }
     }
 
     fn stmt_block(&mut self) -> Result<UntypedStmt> {
@@ -576,7 +595,7 @@ where
                         // lhs = self.expr_call(CallLookup::adl(lhs))?;
                         todo!()
                     }
-                    unexpected => unreachable!("Unexpected operator: {:?}", unexpected),
+                    unexpected => unreachable!("Unexpected operator: {}", unexpected),
                 }
             } else if let Some((l_bp, r_bp)) = Parser::<I>::infix_binding_power(op) {
                 // If current binding power is below minimum, we return the left
@@ -609,7 +628,7 @@ where
             TokenType::BracketLeft => self.expr_create_array(next),
             TokenType::If => self.expr_ternary(next),
             x => error(diagnostic(
-                format!("found {:?} expected expression", x),
+                format!("found {} expected expression", x),
                 &next,
             ))?,
         }
@@ -803,12 +822,47 @@ where
         Ok(variable(lookup, ()))
     }
 
+    fn unwind_decl(&mut self) {
+        // We unwind the parsed util we reached a token that starts a
+        // declaration or reach the end of file.
+        while match self.peek() {
+            Ok(v) => !matches!(
+                v.token_type(),
+                &TokenType::Import
+                    | &TokenType::Io
+                    | &TokenType::Extern
+                    | &TokenType::Function
+                    | &TokenType::Struct
+            ),
+            Err(_) => false,
+        } {
+            self.advance().unwrap();
+        }
+    }
+
+    fn unwind_stmt(&mut self) {
+        let mut open = 0;
+        while let Ok(v) = self.advance() {
+            match v.token_type() {
+                &TokenType::BraceLeft => open += 1,
+                &TokenType::BraceRight => {
+                    open -= 1;
+                    if open <= 0 {
+                        break;
+                    }
+                }
+                &TokenType::Semicolon => break,
+                _ => {}
+            }
+        }
+    }
+
     fn prefix_binding_power(operator: &TokenType) -> u8 {
         match operator {
             TokenType::Not => 1,
             TokenType::Add | TokenType::Sub => 6,
             TokenType::Ref | TokenType::Star => 14,
-            unexpected => unreachable!("Unexpected operator: {:?}", unexpected),
+            unexpected => unreachable!("Unexpected operator: {}", unexpected),
         }
     }
 
@@ -849,7 +903,7 @@ where
             // The consumed token was not of the expected type
             return error(diagnostic(
                 format!(
-                    "expected {:?} but found {:?}",
+                    "expected {} but found {}",
                     expected.clone(),
                     next.token_type()
                 ),
@@ -862,10 +916,6 @@ where
     /// Returns and consumes the next token. Throws an error if no next
     /// token exists or if the underlying token iterator had an error.
     fn advance(&mut self) -> Result<Token> {
-        if let Some(c) = self.last.take() {
-            return Ok(c);
-        }
-
         self.tokens
             .next()
             .ok_or_else(|| Error::new(Diagnostic::error().with_message("unexpected eof")))?
@@ -874,17 +924,16 @@ where
     /// Returns but does not consume the next token. Throws an error if no next
     /// token exists or if the underlying token iterator had an error.
     fn peek(&mut self) -> Result<&Token> {
-        if let Some(ref c) = self.last {
-            return Ok(c);
-        }
-        let c = self.advance()?;
-        self.last = Some(c);
-        self.peek()
+        self.tokens
+            .peek()
+            .ok_or_else(|| Error::new(Diagnostic::error().with_message("unexpected eof")))?
+            .as_ref()
+            .map_err(Clone::clone)
     }
 
     /// Returns true if any tokens are left, otherwise false.
     fn has_next(&mut self) -> bool {
-        self.peek().is_ok()
+        self.tokens.peek().is_some()
     }
 }
 
