@@ -8,7 +8,7 @@ use crate::{
     lexer::source::Source,
 };
 use codespan_reporting::diagnostic::{Diagnostic, Label};
-use std::fmt::Debug;
+use std::fmt::{self, Debug, Display};
 use symbol_table::{GlobalSymbol, static_symbol};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -88,6 +88,82 @@ pub enum TokenType {
 impl TokenType {
     pub fn is_identifier(&self) -> bool {
         matches!(self, Self::Identifier(_))
+    }
+}
+
+impl Display for TokenType {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> Result<(), fmt::Error> {
+        match self {
+            // Brackets
+            Self::ParenLeft => write!(f, "'('"),    // (
+            Self::ParenRight => write!(f, "')'"),   // )
+            Self::BraceLeft => write!(f, "'{{'"),   // {
+            Self::BraceRight => write!(f, "'}}'"),  // }
+            Self::BracketLeft => write!(f, "'['"),  // [
+            Self::BracketRight => write!(f, "']'"), // ]
+
+            // Punctuation
+            Self::Dot => write!(f, "'.'"),
+            Self::Comma => write!(f, "','"),     // ,
+            Self::Colon => write!(f, "':'"),     // :
+            Self::Access => write!(f, "'::'"),   // ::
+            Self::Semicolon => write!(f, "';'"), // ;
+            Self::To => write!(f, "'->'"),       // ->
+
+            // Operators
+            Self::Add => write!(f, "'+'"),
+            Self::Sub => write!(f, "'-'"),
+            Self::Div => write!(f, "'/'"),
+            Self::Star => write!(f, "'*'"),
+            Self::Set => write!(f, "'='"),
+            Self::SetAdd => write!(f, "'+='"),
+            Self::SetSub => write!(f, "'-='"),
+            Self::SetMul => write!(f, "'*='"),
+            Self::SetDiv => write!(f, "'/='"),
+            Self::Mod => write!(f, "'%'"),
+            Self::Low => write!(f, "'<'"),
+            Self::Gre => write!(f, "'>'"),
+            Self::Geq => write!(f, "'>='"),
+            Self::Leq => write!(f, "'<='"),
+            Self::Eq => write!(f, "'=='"),
+            Self::Neq => write!(f, "'!='"),
+            Self::Not => write!(f, "'!'"),
+            Self::And => write!(f, "'&&'"),
+            Self::Or => write!(f, "'||'"),
+            Self::Vbar => write!(f, "'|'"),
+            Self::Ref => write!(f, "'&'"),
+
+            // Keywords
+            Self::Import => write!(f, "'import'"),
+            Self::Io => write!(f, "'io'"),
+            Self::In => write!(f, "'in'"),
+            Self::Function => write!(f, "'fn'"),
+            Self::Struct => write!(f, "'struct'"),
+            Self::Enum => write!(f, "'enum'"),
+            Self::If => write!(f, "'if'"),
+            Self::Else => write!(f, "'else'"),
+            Self::While => write!(f, "'while'"),
+            Self::For => write!(f, "'for'"),
+            Self::Match => write!(f, "'match'"),
+            Self::Let => write!(f, "'let'"),
+            Self::Const => write!(f, "'const'"),
+            Self::Extern => write!(f, "'extern'"),
+            Self::Return => write!(f, "'return'"),
+            Self::Break => write!(f, "'break'"),
+            Self::VSelf => write!(f, "'self'"),
+
+            // Literal
+            Self::Bool(v) => write!(f, "'{}'", v),
+            Self::Int(v) => write!(f, "'{}'", v),
+            Self::Float(v) => write!(f, "'{}'", v),
+            Self::String(v) => write!(f, "'{}'", v),
+
+            // Identifiers, e.g types and variables
+            Self::Identifier(v) => write!(f, "'{}'", v),
+
+            // Misc
+            Self::Eof => write!(f, "EOF"),
+        }
     }
 }
 
@@ -223,7 +299,7 @@ impl TryFrom<&Token> for Identifier {
             TokenType::Identifier(name) => Ok(Identifier::new(*name, token.source)),
             TokenType::VSelf => Ok(Identifier::new(static_symbol!("self"), token.source)),
             _ => error::error(diagnostic(
-                format!("token '{:?}' is not an identifier", token),
+                format!("token '{}' is not an identifier", token.token_type()),
                 token,
             )),
         }

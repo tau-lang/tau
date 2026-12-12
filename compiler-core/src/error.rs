@@ -43,7 +43,7 @@ pub type FileDb = SimpleFiles<String, FileCache>;
 /// The file id type that the file db uses.
 pub type FileId = usize;
 
-#[derive(PartialEq, Debug, Default)]
+#[derive(Clone, PartialEq, Debug, Default)]
 pub struct Error(Vec<Diagnostic<FileId>>);
 
 impl Error {
@@ -73,6 +73,10 @@ impl Error {
     /// Returns all diagnostics.
     pub fn diagnostics(&self) -> &[Diagnostic<FileId>] {
         &self.0
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
     }
 }
 
