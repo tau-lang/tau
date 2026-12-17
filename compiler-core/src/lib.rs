@@ -81,6 +81,6 @@ pub fn process_file(
     let mut header = Header::new(context, Identifier::new(name, Source::new(file_id, 0..0)));
     let ast = header.fold_ast(ast)?;
     let mut env = header.env()?;
-    let ast = SemanticAnalyzer::new(&mut env).fold_ast(ast)?;
+    let ast = SemanticAnalyzer::new(context, &mut env).fold_ast(ast)?;
     Ok((ast, env))
 }

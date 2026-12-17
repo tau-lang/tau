@@ -5,19 +5,24 @@ use crate::{
         ResolvedAst, TypedAst, TypedExpr, UntypedExpr, declaration::DeclFolder,
         expression::ExprFolder, fold_vec,
     },
+    context::Context,
     error::{Error, Result, label, primary},
     type_::{Typed, environment::Environment, unify},
 };
 
-pub struct SemanticAnalyzer<'a> {
+pub struct SemanticAnalyzer<'a, 'ctx> {
+    pub(crate) context: &'ctx mut Context,
     pub(crate) environment: &'a mut Environment,
 }
 
-impl<'a> SemanticAnalyzer<'a> {
+impl<'a, 'ctx> SemanticAnalyzer<'a, 'ctx> {
     /// Creates a new analyzer from the given environment. This environment is
     /// normally created by the header.
-    pub fn new(environment: &'a mut Environment) -> Self {
-        Self { environment }
+    pub fn new(context: &'ctx mut Context, environment: &'a mut Environment) -> Self {
+        Self {
+            context,
+            environment,
+        }
     }
 
     /// Fold an untyped ast to a typed ast.

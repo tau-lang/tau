@@ -19,8 +19,27 @@ impl<'a, 'b, 'ctx> DeclVisitor<'a> for LlvmCodeGen<'b, 'ctx> {
     type ExprType = Typed;
     type Output = DynResult<()>;
 
-    fn visit_import(&mut self, _path: &'a [Identifier], _: Source) -> Self::Output {
-        Ok(())
+    fn visit_import(&mut self, path: &'a [Identifier], _: Source) -> Self::Output {
+        let symbol = path.last().expect("not empty").symbol();
+        match self.tau_ctx.find_module(&symbol) {
+            Some(v) => {
+                let ptr = v.ast().replace(None).unwrap();
+                let ast = match ptr {
+                    Some(ast) => ast,
+                    // Module was already linked, skip.
+                    None => return Ok(()),
+                };
+                for declaration in &ast {
+                    self.visit_decl(declaration)?;
+                }
+
+                let module = self.context.create_module(symbol.as_str());
+                let mut emitter = LlvmCodeGen::new(&self.tau_ctx, &self.context, &module);
+                emitter.fold_ast(ast)?;
+                Ok(self.module.link_in_module(module)?)
+            }
+            None => panic!("not available"),
+        }
     }
 
     fn visit_struct(&mut self, struct_: &'a StructDecl<Self::DeclType>, _: Source) -> Self::Output {
@@ -75,8 +94,8 @@ impl<'a, 'ctx> DeclFolder for LlvmCodeGen<'a, 'ctx> {
     type ExprType = Typed;
     type Output = DynResult<()>;
 
-    fn fold_import(&mut self, _path: Vec<Identifier>, _: Source) -> Self::Output {
-        todo!()
+    fn fold_import(&mut self, _: Vec<Identifier>, _: Source) -> Self::Output {
+        Ok(())
     }
 
     fn fold_struct(&mut self, struct_: StructDecl<Self::DeclType>, _: Source) -> Self::Output {

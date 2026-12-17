@@ -48,7 +48,10 @@ pub trait Location {
     /// Merge this location with the other location. This function always
     /// expects that this location was defined before other and that both are
     /// defined in the same file.
-    fn merge(&self, other: &impl Location) -> Source {
+    fn merge(&self, other: &impl Location) -> Source
+    where
+        Self: Sized,
+    {
         self.source().merge(other.source())
     }
 }

@@ -1,3 +1,5 @@
+#![feature(lock_value_accessors)]
+
 use inkwell::{
     AddressSpace, IntPredicate, OptimizationLevel,
     basic_block::BasicBlock,
@@ -17,6 +19,7 @@ use tau_core::{
         declaration::{DeclFolder, DeclVisitor},
         fold_vec,
     },
+    context::Context as TauContext,
     error::DynResult,
     type_::{Primitive, Type, TypeVar, Typed},
 };
@@ -26,6 +29,7 @@ mod expression;
 mod statement;
 
 pub struct LlvmCodeGen<'a, 'ctx> {
+    pub tau_ctx: &'a TauContext,
     pub context: &'ctx Context,
     pub module: &'a Module<'ctx>,
     pub builder: Builder<'ctx>,
@@ -42,8 +46,9 @@ pub struct LlvmCodeGen<'a, 'ctx> {
 
 impl<'a, 'ctx> LlvmCodeGen<'a, 'ctx> {
     /// Creates a new instance from the given llvm context and module.
-    pub fn new(context: &'ctx Context, module: &'a Module<'ctx>) -> Self {
+    pub fn new(tau_ctx: &'a TauContext, context: &'ctx Context, module: &'a Module<'ctx>) -> Self {
         Self {
+            tau_ctx,
             context,
             module,
             builder: context.create_builder(),

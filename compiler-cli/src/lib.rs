@@ -54,10 +54,10 @@ pub fn main() {
     }
     let elapsed = now.elapsed().as_millis() as f64 / 1000.0;
     if let Some(severity) = context.severity() {
-        println!("{:?} after {}s", severity, elapsed);
+        eprintln!("{:?} after {}s", severity, elapsed);
         exit(1);
     } else {
-        println!("Finished in {}s", elapsed);
+        eprintln!("Finished in {}s", elapsed);
     }
 }
 
@@ -98,9 +98,10 @@ pub fn compile_file(context: &mut Context, args: &Options) -> DynResult<()> {
             CodeGen::Llvm => {
                 use inkwell::context::Context;
 
+                let tau_ctx = context;
                 let context = Context::create();
                 let module = context.create_module(args.module_name().as_str());
-                let mut emitter = LlvmCodeGen::new(&context, &module);
+                let mut emitter = LlvmCodeGen::new(&tau_ctx, &context, &module);
                 emitter.fold_ast(ast)?;
                 emitter.run_passes();
 

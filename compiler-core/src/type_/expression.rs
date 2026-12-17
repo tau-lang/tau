@@ -10,11 +10,16 @@ use crate::{
     },
     error::{Error, Result, diagnostic, error, label, primary},
     lexer::Source,
-    type_::{Type, Typed, Untyped, collapse_links, prelude::*, unify},
+    type_::{
+        Type, Typed, Untyped, collapse_links,
+        environment::{Item, Namespace},
+        prelude::*,
+        unify,
+    },
 };
 use codespan_reporting::diagnostic::Diagnostic;
 
-impl<'a> ExprFolder for SemanticAnalyzer<'a> {
+impl<'a, 'ctx> ExprFolder for SemanticAnalyzer<'a, 'ctx> {
     type Type = Untyped;
     type Output = Result<TypedExpr>;
 
@@ -200,11 +205,8 @@ impl<'a> ExprFolder for SemanticAnalyzer<'a> {
                 );
             }
         };
-        let struct_ = self
-            .environment
-            .module()
-            .find_struct(&Identifier::new(*name, left.source()))?;
-        let type_ = struct_.find_item(&right)?.kind().clone();
+        let struct_ = self.context.find_struct(name).unwrap();
+        let type_ = struct_.find_item(&right)?.type_().clone();
         Ok(access_struct(left, right, type_))
     }
 
@@ -232,12 +234,12 @@ impl<'a> ExprFolder for SemanticAnalyzer<'a> {
     ) -> Self::Output {
         let arguments = fold_vec(arguments, |expr| self.infer(expr))?;
 
-        let type_def = self.environment.find_symbol(&path)?;
+        let type_def = self.environment.find_item(&path)?;
 
         if let Type::Fn {
             arguments: expected,
             return_,
-        } = type_def.kind().as_ref()
+        } = type_def.type_().as_ref()
         {
             if arguments.len() != expected.len() {
                 return error(diagnostic("argument len differs", &path));
@@ -292,16 +294,24 @@ impl<'a> ExprFolder for SemanticAnalyzer<'a> {
         _: Self::Type,
     ) -> Self::Output {
         let mut folded = Vec::with_capacity(fields.len());
+        let struct_interface = self
+            .context
+            .find_struct(&path.name().symbol())
+            .unwrap()
+            .clone();
         for (name, expr) in fields {
-            // TODO: remove unwrap
-            let struct_interface = self.environment.find_struct(&path).unwrap();
-            let type_def = struct_interface.find_item(&name)?;
-            let expected = type_def.kind().clone();
+            let item = struct_interface.find_item(&name)?;
+            let expected = item.type_().clone();
             let expr = self.infer_and_unify(expr, expected)?;
             folded.push((name, expr));
         }
-        let type_def = self.environment.find_symbol(&path)?;
-        Ok(create_struct(path, folded, source, type_def.kind().clone()))
+        let type_def = self.environment.find_item(&path)?;
+        Ok(create_struct(
+            path,
+            folded,
+            source,
+            type_def.type_().clone(),
+        ))
     }
 
     fn fold_ternary(
@@ -348,11 +358,11 @@ impl<'a> ExprFolder for SemanticAnalyzer<'a> {
 
     fn fold_variable(&mut self, path: Path, _: Self::Type) -> Self::Output {
         let origin = self.environment.find_var(&path)?;
-        Ok(variable(path, link(origin.kind().clone())))
+        Ok(variable(path, link(origin.type_().clone())))
     }
 }
 
-impl<'a, 'b> TypedExprVisitor<'a> for SemanticAnalyzer<'b> {
+impl<'a, 'b, 'ctx> TypedExprVisitor<'a> for SemanticAnalyzer<'b, 'ctx> {
     type Type = Typed;
     type Output = Result<()>;
 

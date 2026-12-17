@@ -12,14 +12,15 @@ use crate::{
         identifier::Identifier,
     },
     context::Context,
-    error::{FileCache, Result},
+    error::{Error, FileCache, FileId, Result, diagnostic, error, label},
     lexer::Source,
     process_file,
     type_::{
-        environment::{Environment, ModuleInterface, StructInterface},
+        environment::{Environment, ItemInterface, ModuleInterface, Named, StructInterface},
         prelude::*,
     },
 };
+use codespan_reporting::diagnostic::Diagnostic;
 use std::{fs, path::PathBuf, sync::Arc};
 use symbol_table::GlobalSymbol;
 
@@ -53,6 +54,35 @@ impl<'ctx> Header<'ctx> {
         Ok(AstTypeDecl::new(declared, resolved, source))
     }
 
+    /// Traces where the module with the given name was imported. Stops when no
+    /// import is found or when the name matches the origin.
+    ///
+    /// For example, suppose A imports B, B imports C, and C imports A. This
+    /// forms an import cycle: A -> B -> C -> A.
+    ///
+    /// When C tries to import A, it detects the cycle and calls
+    /// `trace_imports(..., C, A)`. The function then traces the imports
+    /// backwards: A was imported by B, and B was imported by A.
+    /// Since A matches the origin, the tracing stops.
+    fn trace_imports(
+        &self,
+        diagnostic: Diagnostic<FileId>,
+        name: &GlobalSymbol,
+        orig: &GlobalSymbol,
+    ) -> Diagnostic<FileId> {
+        if name != orig
+            && let Some((name, source)) = self.context.find_import(&name)
+        {
+            self.trace_imports(
+                diagnostic.with_label(label("imported here", *source)),
+                name,
+                orig,
+            )
+        } else {
+            diagnostic
+        }
+    }
+
     pub fn env(self) -> Result<Environment> {
         self.context.cache_module(self.environment.module.clone());
         Ok(self.environment)
@@ -64,7 +94,7 @@ impl<'a, 'ctx> DeclVisitor<'a> for Header<'ctx> {
     type ExprType = Untyped;
     type Output = Result<()>;
 
-    fn visit_import(&mut self, path: &[Identifier], _: Source) -> Self::Output {
+    fn visit_import(&mut self, path: &[Identifier], source: Source) -> Self::Output {
         let filename = {
             let mut filename = PathBuf::new();
             for name in path {
@@ -73,29 +103,61 @@ impl<'a, 'ctx> DeclVisitor<'a> for Header<'ctx> {
             filename.set_extension("tau");
             filename
         };
-        let content = FileCache::new(fs::read_to_string(&filename).expect("Expected to open file"));
+        let module_name = path.last().expect("path is not empty").symbol();
+
+        // If a module was already processed, reuse it.
+        if let Some(module) = self.context.find_module(&module_name) {
+            return self
+                .environment
+                .module_mut()
+                .declare_subspace(module.clone());
+        }
+
+        // Check for cycle.
+        if let Some(_) = self.context.find_import(&module_name) {
+            let diagnostic = diagnostic("circular dependency detected", source);
+
+            return error(self.trace_imports(
+                diagnostic,
+                &self.environment.module().name(),
+                &module_name,
+            ));
+        }
+
+        // Otherwise parse the file and process it.
+        self.context
+            .mark_import(module_name, (self.environment.module().name(), source));
+        let content =
+            FileCache::new(fs::read_to_string(&filename).map_err(|e| {
+                Error::new(diagnostic(format!("could not read module: {e}"), source))
+            })?);
         let file_id = self
             .context
             .store(filename.display().to_string(), content.clone());
-        let module_name = path.last().expect("path is not empty").symbol();
-        let (_, env) = process_file(self.context, module_name, file_id, content.as_ref())?;
+        let (ast, env) = process_file(self.context, module_name, file_id, content.as_ref())?;
+        self.context.unmark_import(&module_name);
 
-        self.environment.module_mut().declare_module(env.unfold())
+        // We need to save the ast to link it later to the binary.
+        let module = env.unfold();
+        *module.ast().lock().unwrap() = Some(ast);
+
+        self.environment.module_mut().declare_subspace(module)
     }
 
-    fn visit_struct(
-        &mut self,
-        structure: &'a StructDecl<Self::DeclType>,
-        _: Source,
-    ) -> Self::Output {
-        self.environment.module_mut().declare_associated(
-            &structure.name,
-            named(
-                GlobalSymbol::from(structure.name.name()),
-                // TODO: add generics
-                vec![],
-            ),
-        )
+    fn visit_struct(&mut self, struct_: &'a StructDecl<Self::DeclType>, _: Source) -> Self::Output {
+        let struct_name = struct_.name.symbol();
+        self.environment
+            .module_mut()
+            .declare_item(ItemInterface::new(
+                struct_.name.clone(),
+                // TODO: mangle symbol
+                struct_name,
+                named(
+                    struct_name,
+                    // TODO: add generics
+                    vec![],
+                ),
+            ))
     }
 
     fn visit_function(
@@ -131,9 +193,14 @@ impl<'ctx> DeclFolder for Header<'ctx> {
         let fields = fold_vec(fields, |(n, t)| self.fold_ast_type(t).map(|t| (n, t)))?;
         let mut struct_ = StructInterface::new(name.clone());
         for (field_name, field_type) in &fields {
-            struct_.declare_item(field_name, field_type.resolved().clone())?;
+            struct_.declare_item(ItemInterface::new(
+                field_name.clone(),
+                // No mangling needed.
+                field_name.symbol(),
+                field_type.resolved().clone(),
+            ))?;
         }
-        self.environment.module_mut().declare_struct(struct_)?;
+        self.context.cache_struct(name.symbol(), Arc::new(struct_));
         Ok(Decl::new(
             DeclKind::Struct(StructDecl::new(name, fields)),
             source,
@@ -155,7 +222,12 @@ impl<'ctx> DeclFolder for Header<'ctx> {
 
         self.environment
             .module_mut()
-            .declare_associated(&name, fn_(arguments, return_type.resolved().clone()))?;
+            .declare_item(ItemInterface::new(
+                name.clone(),
+                // TODO: mangle symbol
+                name.symbol(),
+                fn_(arguments, return_type.resolved().clone()),
+            ))?;
         Ok(Decl::new(
             DeclKind::Func(FuncDecl::new(name, return_type, params, body, modifiers)),
             source,
@@ -172,7 +244,12 @@ impl<'ctx> DeclFolder for Header<'ctx> {
         let type_ = self.fold_ast_type(type_)?;
         self.environment
             .module_mut()
-            .declare_associated(&name, type_.resolved().clone())?;
+            .declare_item(ItemInterface::new(
+                name.clone(),
+                // TODO: mangle symbol
+                name.symbol(),
+                type_.resolved().clone(),
+            ))?;
         Ok(Decl::new(
             DeclKind::Const {
                 name,

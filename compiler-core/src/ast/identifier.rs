@@ -94,6 +94,20 @@ impl Path {
     pub fn is_qualified(&self) -> bool {
         self.0.len() > 1
     }
+
+    pub fn mangled(self: &Path) -> GlobalSymbol {
+        // https://en.wikipedia.org/wiki/Name_mangling#Complex_example
+        let path = self
+            .0
+            .iter()
+            .map(|s| {
+                let name = s.symbol().as_str();
+                format!("{}{}", name.len(), name)
+            })
+            .collect::<Vec<_>>()
+            .join("");
+        GlobalSymbol::from(format!("_TN{}E", path))
+    }
 }
 
 impl Location for Path {

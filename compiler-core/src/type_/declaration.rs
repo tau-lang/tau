@@ -15,7 +15,7 @@ use crate::{
 };
 use std::collections::HashMap;
 
-impl<'a> SemanticAnalyzer<'a> {
+impl<'a, 'ctx> SemanticAnalyzer<'a, 'ctx> {
     pub(crate) fn fold_ast_type(
         &self,
         ast_type: AstTypeDecl<Untyped>,
@@ -26,7 +26,7 @@ impl<'a> SemanticAnalyzer<'a> {
     }
 }
 
-impl<'a> DeclFolder for SemanticAnalyzer<'a> {
+impl<'a, 'ctx> DeclFolder for SemanticAnalyzer<'a, 'ctx> {
     type DeclType = Typed;
     type ExprType = Untyped;
     type Output = Result<TypedDecl>;
@@ -50,7 +50,7 @@ impl<'a> DeclFolder for SemanticAnalyzer<'a> {
         self.environment.begin_scope(HashMap::new());
         for (name, type_) in &params {
             self.environment
-                .declare_var(name, type_.resolved().clone())?
+                .declare_var(name.clone(), type_.resolved().clone())?
         }
         self.environment
             .set_return_type(return_type.resolved().clone());
