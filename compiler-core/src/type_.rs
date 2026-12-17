@@ -13,8 +13,6 @@
 //! - Error types (internal only) for marking nodes in the ast that have an
 //!   error. This allows for better error reporting.
 
-use crate::error::FileId;
-use codespan_reporting::diagnostic::Diagnostic;
 use std::{
     fmt,
     ops::Deref,
@@ -33,7 +31,7 @@ pub mod uid;
 
 pub use prelude::*;
 pub use primitive::Primitive;
-pub use type_var::{TypeVar, collapse_links};
+pub use type_var::{TypeVar, with_collapsed_links};
 
 #[derive(Clone, Debug)]
 pub enum Type {
@@ -377,52 +375,70 @@ unsafe impl Sync for Type {}
 /// same.
 ///
 /// It two types are found to not be the same an error is returned.
-pub fn unify(unified: Typed, expected: Typed) -> Result<(), Diagnostic<FileId>> {
+pub fn unify(unified: &Typed, expected: &Typed) -> Result<(), String> {
     // We don't want to unify the link, we want to unify the type behind the
     // link.
-    let unified = collapse_links(unified);
+    // let unified = collapse_links(unified);
+    // let expected = collapse_links(expected);
 
     if let Type::Var { type_: lock } = unified.deref() {
-        let type_var = {
-            match lock.try_read() {
-                Ok(type_var) => type_var.clone(),
-                Err(_) => unreachable!(),
-            }
-        };
-
-        return match type_var {
-            TypeVar::Link { type_: t } => unify(t, expected),
-
-            TypeVar::Unbound { id } => {
-                unify_unbound_type(&expected, id)?;
-
-                *lock.write().unwrap() = TypeVar::Link {
-                    type_: expected.clone(),
-                };
-
-                Ok(())
-            }
-
-            TypeVar::Generic { id } => {
-                if let Type::Var { type_: lock } = expected.deref()
-                    && lock.read().unwrap().is_unbound()
-                {
-                    *lock.write().unwrap() = TypeVar::Generic { id };
-                    return Ok(());
-                }
-
-                Err(Diagnostic::error().with_message("could not unify"))
-            }
-        };
+        return unify_type_var(lock, expected);
     }
 
     if let Type::Var { type_: lock } = expected.deref() {
-        *lock.write().unwrap() = TypeVar::Link {
-            type_: unified.clone(),
-        };
-        return Ok(());
+        return unify_type_var(lock, unified);
     }
 
+    unify_congrete(unified, expected)
+}
+
+fn unify_type_var(lock: &RwLock<TypeVar>, expected: &Typed) -> Result<(), String> {
+    let type_var = {
+        match lock.try_read() {
+            Ok(type_var) => type_var.clone(),
+            Err(_) => unreachable!(),
+        }
+    };
+
+    return match type_var {
+        TypeVar::Link { type_: t } => unify(&t, expected),
+
+        TypeVar::Unbound { id } => {
+            unify_unbound_type(&expected, id)?;
+
+            with_collapsed_links(expected, |expected| {
+                let link = if let Type::Var { type_: lock } = expected.deref()
+                    && lock.read().unwrap().is_unbound()
+                {
+                    let link = unbound_var(id);
+                    *lock.write().unwrap() = TypeVar::Link {
+                        type_: link.clone(),
+                    };
+                    link
+                } else {
+                    expected.clone()
+                };
+
+                *lock.write().unwrap() = TypeVar::Link { type_: link };
+            });
+
+            Ok(())
+        }
+
+        TypeVar::Generic { id } => {
+            if let Type::Var { type_: lock } = expected.deref()
+                && lock.read().unwrap().is_unbound()
+            {
+                *lock.write().unwrap() = TypeVar::Generic { id };
+                return Ok(());
+            }
+
+            Err("could not unify".to_string())
+        }
+    };
+}
+
+fn unify_congrete(unified: &Typed, expected: &Typed) -> Result<(), String> {
     match (unified.deref(), expected.deref()) {
         (Type::Primitive(p1), Type::Primitive(p2)) if p1 == p2 => Ok(()),
         (
@@ -436,7 +452,7 @@ pub fn unify(unified: Typed, expected: Typed) -> Result<(), Diagnostic<FileId>> 
             },
         ) if n1 == n2 && arguments1.len() == arguments2.len() => {
             for (a, b) in arguments1.iter().zip(arguments2) {
-                unify(a.clone(), b.clone())?;
+                unify(a, b)?;
             }
             Ok(())
         }
@@ -453,22 +469,21 @@ pub fn unify(unified: Typed, expected: Typed) -> Result<(), Diagnostic<FileId>> 
             },
         ) => {
             if arguments1.len() != arguments2.len() {
-                return Err(Diagnostic::error()
-                    .with_message("functions don't have the same number of arguments"));
+                return Err("functions don't have the same number of arguments".to_string());
             }
 
             for (unified, expected) in arguments1.iter().zip(arguments2) {
-                unify(unified.clone(), expected.clone())?;
+                unify(unified, expected)?;
             }
 
-            unify(return1.clone(), return2.clone())
+            unify(return1, return2)
         }
         (
             Type::Ptr { type_: unified, .. },
             Type::Ptr {
                 type_: expected, ..
             },
-        ) => unify(unified.clone(), expected.clone()),
+        ) => unify(unified, expected),
         (
             Type::Array {
                 type_: unified,
@@ -480,18 +495,16 @@ pub fn unify(unified: Typed, expected: Typed) -> Result<(), Diagnostic<FileId>> 
             },
         ) => {
             if size1 != size2 {
-                return Err(Diagnostic::error().with_message("arrays don't have the same size"));
+                return Err("arrays don't have the same size".to_string());
             }
-            unify(unified.clone(), expected.clone())
+            unify(&unified, &expected)
         }
 
-        _ => {
-            Err(Diagnostic::error().with_message(format!("expected {}, got {}", unified, expected)))
-        }
+        _ => Err(format!("expected {}, got {}", unified, expected)),
     }
 }
 
-fn unify_unbound_type(type_: &Type, own_id: u64) -> Result<(), Diagnostic<FileId>> {
+fn unify_unbound_type(type_: &Type, own_id: u64) -> Result<(), &'static str> {
     match type_ {
         Type::Primitive(_) => Ok(()),
 
@@ -508,7 +521,7 @@ fn unify_unbound_type(type_: &Type, own_id: u64) -> Result<(), Diagnostic<FileId
 
                 TypeVar::Unbound { id } => {
                     if *id == own_id {
-                        Err(Diagnostic::error().with_message("recursive type"))
+                        Err("recursive type")
                     } else {
                         Ok(())
                     }

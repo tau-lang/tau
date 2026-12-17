@@ -14,7 +14,7 @@ use tau_core::{
     },
     error::DynResult,
     lexer::Source,
-    type_::{Type, Typed, type_var::collapse_links},
+    type_::{Type, Typed, type_var::with_collapsed_links},
 };
 
 impl<'a, 'ctx> LlvmCodeGen<'a, 'ctx> {
@@ -42,15 +42,15 @@ impl<'a, 'ctx> LlvmCodeGen<'a, 'ctx> {
             }
 
             ExprKind::AccessStruct { left, right, .. } => {
-                let left_type = collapse_links(left.type_().clone());
-                let struct_name = match left_type.as_ref() {
-                    Type::Named { name, .. } => name,
-                    _ => return Err("Expected struct expression".into()),
-                };
+                let struct_name =
+                    with_collapsed_links(left.type_(), |type_| match type_.as_ref() {
+                        Type::Named { name, .. } => Ok(*name),
+                        _ => return Err("Expected struct expression"),
+                    })?;
 
                 let index = *self
                     .structs
-                    .get(struct_name)
+                    .get(&struct_name)
                     .and_then(|fields| fields.get(&right.symbol()))
                     .ok_or("Unknown struct field")?;
 
@@ -66,26 +66,20 @@ impl<'a, 'ctx> LlvmCodeGen<'a, 'ctx> {
             }
 
             ExprKind::IndexArray { object, index, .. } => {
-                let object_type = collapse_links(object.type_().clone());
+                let object_type = with_collapsed_links(object.type_(), |object_type| {
+                    match object_type.as_ref() {
+                        Type::Array { .. } => Ok(self.fold_type(&object_type)),
+                        _ => Err("Cannot index this expression"),
+                    }
+                })?;
                 let index = self.fold_expr(*index)?.into_int_value();
                 let ptr = self.fold_lvalue(*object)?;
+                let zero = self.context.i32_type().const_zero();
 
-                match object_type.as_ref() {
-                    Type::Array { .. } => {
-                        let zero = self.context.i32_type().const_zero();
-
-                        Ok(unsafe {
-                            self.builder.build_gep(
-                                self.fold_type(&object_type),
-                                ptr,
-                                &[zero, index],
-                                "arrayindex",
-                            )?
-                        })
-                    }
-
-                    _ => Err("Cannot index this expression".into()),
-                }
+                Ok(unsafe {
+                    self.builder
+                        .build_gep(object_type, ptr, &[zero, index], "arrayindex")?
+                })
             }
 
             _ => Err("Expression is not assignable".into()),

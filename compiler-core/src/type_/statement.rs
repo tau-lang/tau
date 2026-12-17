@@ -9,7 +9,7 @@ use crate::{
         prelude::*,
         statement::{Stmt, StmtFolder, StmtVisitor},
     },
-    error::{Error, Result, label, primary},
+    error::{Error, Result, diagnostic, label},
     lexer::Source,
     type_::{Typed, Untyped, prelude::*, unify},
 };
@@ -32,33 +32,39 @@ impl<'a> StmtFolder for SemanticAnalyzer<'a> {
         _: Self::Type,
     ) -> Self::Output {
         let initializer = self.infer(initializer)?;
-        let (declared, type_) = if let Some(declared) = declared {
+        let type_ = initializer.type_().clone();
+        let declared = if let Some(declared) = declared {
             let declared = self.fold_ast_type(declared)?;
-            let type_ = initializer.type_().clone();
-            unify(type_.clone(), declared.resolved().clone()).map_err(|d| {
+            let expected = declared.resolved();
+            unify(&type_, expected).map_err(|d| {
                 Error::new(
-                    d.with_label(primary(source))
+                    diagnostic(d, source)
                         .with_label(label(
                             format!("declared type was {}", declared.resolved()),
                             &name,
                         ))
                         .with_label(label(
-                            format!("initializer has type {}", initializer.type_()),
+                            format!("initializer has type {}", &type_),
                             &initializer,
                         )),
                 )
             })?;
-            (Some(declared), type_)
+            Some(declared)
         } else {
-            (None, initializer.type_().clone())
+            None
         };
         self.environment.declare_var(&name, type_.clone())?;
-        Ok(let_(name, declared, initializer, source, type_))
+        Ok(let_(name, declared, initializer, source, type_.clone()))
     }
 
     fn fold_return(&mut self, value: Option<Expr<Self::Type>>, source: Source) -> Self::Output {
         let value = if let Some(value) = value {
-            Some(self.infer_and_unify(value, self.environment.return_type().clone())?)
+            let value = self.infer(value)?;
+            unify(value.type_(), self.environment.return_type())
+                .map_err(|m| SemanticAnalyzer::not_unified(m, &value))?;
+            Some(value)
+            // Some(self.infer_and_unify(value,
+            // self.environment.return_type())?)
         } else {
             None
         };
@@ -76,7 +82,7 @@ impl<'a> StmtFolder for SemanticAnalyzer<'a> {
         else_branch: Option<Vec<Stmt<Self::Type>>>,
         source: Source,
     ) -> Self::Output {
-        let condition = self.infer_and_unify(condition, bool())?;
+        let condition = self.infer_and_unify(condition, &bool())?;
         let if_branch = fold_vec(if_branch, |stmt| self.fold_stmt(stmt))?;
         let else_branch = if let Some(else_branch) = else_branch {
             Some(fold_vec(else_branch, |stmt| self.fold_stmt(stmt))?)
@@ -92,7 +98,7 @@ impl<'a> StmtFolder for SemanticAnalyzer<'a> {
         body: Vec<Stmt<Self::Type>>,
         source: Source,
     ) -> Self::Output {
-        let condition = self.infer_and_unify(condition, bool())?;
+        let condition = self.infer_and_unify(condition, &bool())?;
         let body = fold_vec(body, |stmt| self.fold_stmt(stmt))?;
         Ok(while_(condition, body, source))
     }

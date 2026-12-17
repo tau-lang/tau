@@ -72,7 +72,7 @@ impl<'a> DeclFolder for SemanticAnalyzer<'a> {
         initializer: Expr<Self::ExprType>,
         source: Source,
     ) -> Self::Output {
-        let initializer = self.infer_and_unify(initializer, type_.resolved().clone())?;
+        let initializer = self.infer_and_unify(initializer, type_.resolved())?;
         Ok(const_(name, type_, initializer, source))
     }
 }

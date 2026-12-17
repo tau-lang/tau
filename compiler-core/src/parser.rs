@@ -15,10 +15,7 @@ use crate::{
     type_::{prelude::*, primitive::Primitive},
 };
 use codespan_reporting::diagnostic::Diagnostic;
-use std::{
-    iter::{Iterator, Peekable},
-    sync::Arc,
-};
+use std::iter::{Iterator, Peekable};
 
 /// Pratt parser inspired after the following block post:
 /// <https://matklad.github.io/2020/04/13/simple-but-powerful-pratt-parsing.html>

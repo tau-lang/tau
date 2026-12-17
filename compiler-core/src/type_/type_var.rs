@@ -1,4 +1,4 @@
-use crate::type_::Type;
+use crate::type_::{Type, Typed};
 use std::{fmt, ops::Deref, sync::Arc};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -112,12 +112,12 @@ impl fmt::Display for TypeVar {
     }
 }
 
-pub fn collapse_links(t: Arc<Type>) -> Arc<Type> {
+pub fn with_collapsed_links<R>(t: &Typed, f: impl FnOnce(&Typed) -> R) -> R {
     if let Type::Var { type_: lock } = t.deref()
         && let Ok(type_var) = lock.try_read()
         && let TypeVar::Link { type_ } = type_var.deref()
     {
-        return collapse_links(type_.clone());
+        return with_collapsed_links(type_, f);
     }
-    t
+    f(t)
 }
