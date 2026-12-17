@@ -38,6 +38,7 @@ fn lexes_keywords() {
         TokenType::Let,
         TokenType::In,
         TokenType::String("let".to_string()),
+        TokenType::Eof,
     ];
     assert_eq!(tokens.len(), expected.len());
     for (token, expected) in tokens.iter().zip(expected) {
@@ -61,6 +62,7 @@ fn lexes_numbers() {
         TokenType::Float(1.0),
         TokenType::Float(0.001),
         TokenType::Int(1234),
+        TokenType::Eof,
     ];
     assert_eq!(tokens.len(), expected.len());
     for (token, expected) in tokens.iter().zip(expected) {
@@ -85,6 +87,7 @@ fn lexes_identifiers() {
         TokenType::Identifier(static_symbol!("this_is_a_VERY_long_Identifier")),
         // Keywords are still lexed first.
         TokenType::While,
+        TokenType::Eof,
     ];
     assert_eq!(tokens.len(), expected.len());
     for (token, expected) in tokens.iter().zip(expected) {

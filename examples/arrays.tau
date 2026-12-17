@@ -12,10 +12,10 @@ extern fn puts(data: str) -> i32;
 extern fn print_i64(format: str, value: i64) -> i32;
 
 /// Prints the content of an array.
-fn print_array(a: [i64; 16]) {
-    print_i64("[%d", a[0]);
+fn print_array(a: *[i64; 16]) {
+    print_i64("[%d", *a[0]);
     for (i: usize = 1; i < 16; i += 1) {
-        print_i64(", %d", a[i]);
+        print_i64(", %d", *a[i]);
     }
     puts("]");
 }
@@ -43,11 +43,11 @@ fn insertion_sort(a: *[i64; 16]) {
 }
 
 fn main() {
-    let a: [i64; 16] = [
+    let a = [
         3, 5, 2, 8, 15, 10, 4, 6,
         12, 0, 14, 1, 9, 13, 7, 11
     ];
-    print_array(a);
+    print_array(&a);
     insertion_sort(&a);
-    print_array(a);
+    print_array(&a);
 }
