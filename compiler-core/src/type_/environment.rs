@@ -249,12 +249,6 @@ impl Environment {
         Arc::<ModuleInterface>::get_mut(&mut self.module).expect("No shared value")
     }
 
-    /*
-    pub(crate) fn find_struct(&self, name: &GlobalSymbol) -> Option<&StructInterface> {
-        self.module().find_struct(name)
-    }
-    */
-
     pub(crate) fn declare_var(&mut self, name: &Identifier, type_: Typed) -> Result<()> {
         self.scope_mut()
             .insert(name.symbol(), TypeDefinition::new(type_, name.source()))
