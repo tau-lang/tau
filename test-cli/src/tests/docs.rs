@@ -61,14 +61,12 @@ fn update_doc_manpage() {
     );
     man.push_str(MANPAGE_FOOTER);
     let mut expected_man = String::new();
-    let path = dbg!(
-        assert_ok!(
-            Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../man/tau.1")
-                .canonicalize()
-        )
-        .expect("path exists")
-    );
+    let path = assert_ok!(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../man/tau.1")
+            .canonicalize()
+    )
+    .expect("path exists");
     let mut file = assert_ok!(File::open(&path)).expect("could open file");
     assert_ok!(file.read_to_string(&mut expected_man)).expect("could read file");
     let man = normalize_line_endings(&man);
@@ -116,14 +114,12 @@ fn update_doc_readme() {
     markdown.push_str(&options.render_markdown("Usage"));
     markdown.push_str(MARKDOWN_FOOTER);
     let mut expected_markdown = String::new();
-    let path = dbg!(
-        assert_ok!(
-            Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../compiler-cli/README.md")
-                .canonicalize()
-        )
-        .expect("path exists")
-    );
+    let path = assert_ok!(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../compiler-cli/README.md")
+            .canonicalize()
+    )
+    .expect("path exists");
     let mut file = assert_ok!(File::open(&path)).expect("could open file");
     assert_ok!(file.read_to_string(&mut expected_markdown)).expect("could read file");
     let markdown = normalize_line_endings(&markdown);

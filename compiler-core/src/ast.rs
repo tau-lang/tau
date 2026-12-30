@@ -82,15 +82,11 @@ where
 ///     fold_vec(block, |stmt| analyzer.fold_stmt(stmt))
 /// }
 /// ```
-pub fn fold_vec<I, O, E, F>(fold: Vec<I>, mut func: F) -> Result<Vec<O>, E>
+pub fn fold_vec<I, O, E, F>(fold: Vec<I>, func: F) -> Result<Vec<O>, E>
 where
     F: FnMut(I) -> Result<O, E>,
 {
-    let mut folded = Vec::with_capacity(fold.len());
-    for e in fold {
-        folded.push(func(e)?);
-    }
-    Ok(folded)
+    fold.into_iter().map(func).collect()
 }
 
 /// Expression without type information.

@@ -11,13 +11,14 @@ use crate::{
     error::{Error, Result, diagnostic, error, label, primary},
     lexer::Source,
     type_::{
-        Type, Typed, Untyped, collapse_links,
+        Type, Typed, Untyped,
         environment::{Item, Namespace},
         prelude::*,
-        unify,
+        unify, with_collapsed_links,
     },
 };
 use codespan_reporting::diagnostic::Diagnostic;
+use std::ops::Deref;
 
 impl<'a, 'ctx> ExprFolder for SemanticAnalyzer<'a, 'ctx> {
     type Type = Untyped;
@@ -36,8 +37,8 @@ impl<'a, 'ctx> ExprFolder for SemanticAnalyzer<'a, 'ctx> {
                 Ok(unary(operator, right, type_))
             }
             UnaryOp::Not => {
-                unify(right.type_().clone(), bool())
-                    .map_err(|d| Error::new(d.with_label(primary(operator.merge(&right)))))?;
+                unify(right.type_(), &bool())
+                    .map_err(|d| Error::new(diagnostic(d, operator.merge(&right))))?;
                 Ok(unary(operator, right, bool()))
             }
             UnaryOp::Ref => {
@@ -46,20 +47,18 @@ impl<'a, 'ctx> ExprFolder for SemanticAnalyzer<'a, 'ctx> {
             }
             UnaryOp::Deref => {
                 // Type must be known here
-                let type_ = collapse_links(right.type_().clone());
-                match type_.as_ref() {
-                    Type::Ptr { type_, .. } => {
-                        let inner_type = type_.clone();
-                        Ok(unary(operator, right, inner_type))
-                    }
-                    _ => error(
-                        diagnostic(
-                            format!("expected pointer, got {}", right.type_()),
-                            operator.merge(&right),
-                        )
-                        .with_label(label(format!("right has type {}", right.type_()), &right)),
-                    ),
-                }
+                let inner_type =
+                    with_collapsed_links(right.type_(), |type_| match type_.as_ref() {
+                        Type::Ptr { type_, .. } => Ok(type_.clone()),
+                        _ => error(
+                            diagnostic(
+                                format!("expected pointer, got {}", right.type_()),
+                                operator.merge(&right),
+                            )
+                            .with_label(label(format!("right has type {}", right.type_()), &right)),
+                        ),
+                    })?;
+                Ok(unary(operator, right, inner_type))
             }
         }
     }
@@ -76,9 +75,9 @@ impl<'a, 'ctx> ExprFolder for SemanticAnalyzer<'a, 'ctx> {
             BinaryOp::Set => {
                 let left = self.infer(left)?;
                 let right = self.infer(right)?;
-                unify(left.type_().clone(), right.type_().clone()).map_err(|d| {
+                unify(left.type_(), right.type_()).map_err(|d| {
                     Error::new(
-                        d.with_label(primary(left.merge(&right)))
+                        diagnostic(d, left.merge(&right))
                             .with_label(label(
                                 format!("left side has type {}", left.type_()),
                                 &left,
@@ -105,9 +104,9 @@ impl<'a, 'ctx> ExprFolder for SemanticAnalyzer<'a, 'ctx> {
             | BinaryOp::SetDiv => {
                 let left = self.infer(left)?;
                 let right = self.infer(right)?;
-                unify(left.type_().clone(), right.type_().clone()).map_err(|d| {
+                unify(left.type_(), right.type_()).map_err(|d| {
                     Error::new(
-                        d.with_label(primary(left.merge(&right)))
+                        diagnostic(d, left.merge(&right))
                             .with_label(label(
                                 format!("left side has type {}", left.type_()),
                                 &left,
@@ -126,9 +125,9 @@ impl<'a, 'ctx> ExprFolder for SemanticAnalyzer<'a, 'ctx> {
             BinaryOp::Eq | BinaryOp::Neq => {
                 let left = self.infer(left)?;
                 let right = self.infer(right)?;
-                unify(left.type_().clone(), right.type_().clone()).map_err(|d| {
+                unify(left.type_(), right.type_()).map_err(|d| {
                     Error::new(
-                        d.with_label(primary(left.merge(&right)))
+                        diagnostic(d, left.merge(&right))
                             .with_label(label(
                                 format!("left side has type {}", left.type_()),
                                 &left,
@@ -146,9 +145,9 @@ impl<'a, 'ctx> ExprFolder for SemanticAnalyzer<'a, 'ctx> {
             BinaryOp::Low | BinaryOp::Leq | BinaryOp::Gre | BinaryOp::Geq => {
                 let left = self.infer(left)?;
                 let right = self.infer(right)?;
-                unify(left.type_().clone(), right.type_().clone()).map_err(|d| {
+                unify(left.type_(), right.type_()).map_err(|d| {
                     Error::new(
-                        d.with_label(primary(left.merge(&right)))
+                        diagnostic(d, left.merge(&right))
                             .with_label(label(
                                 format!("left side has type {}", left.type_()),
                                 &left,
@@ -166,16 +165,16 @@ impl<'a, 'ctx> ExprFolder for SemanticAnalyzer<'a, 'ctx> {
             BinaryOp::And | BinaryOp::Or => {
                 let left = self.infer(left)?;
                 let right = self.infer(right)?;
-                unify(left.type_().clone(), bool()).map_err(|d| {
+                unify(left.type_(), &bool()).map_err(|d| {
                     Error::new(
-                        d.with_label(primary(left.merge(&right))).with_label(label(
+                        diagnostic(d, left.merge(&right)).with_label(label(
                             format!("left side has type {}", left.type_()),
                             &left,
                         )),
                     )
                 })?;
-                unify(right.type_().clone(), bool()).map_err(|d| {
-                    Error::new(d.with_label(primary(left.merge(&right))).with_label(label(
+                unify(right.type_(), &bool()).map_err(|d| {
+                    Error::new(diagnostic(d, left.merge(&right)).with_label(label(
                         format!("right side has type {}", right.type_()),
                         &right,
                     )))
@@ -192,22 +191,19 @@ impl<'a, 'ctx> ExprFolder for SemanticAnalyzer<'a, 'ctx> {
         _: Self::Type,
     ) -> Self::Output {
         let left = self.fold_expr(left)?;
-        let object = collapse_links(left.type_().clone());
-        let name = match object.as_ref() {
-            Type::Named { name, .. } => name,
-            _ => {
-                return error(
-                    diagnostic(
-                        "associatens can only be used on named types",
-                        left.merge(&right),
-                    )
-                    .with_label(label(format!("object has type {}", left.type_()), &left)),
-                );
-            }
-        };
+        let name = with_collapsed_links(left.type_(), |object| match object.as_ref() {
+            Type::Named { name, .. } => Ok(*name),
+            _ => error(
+                diagnostic(
+                    "associatens can only be used on named types",
+                    left.merge(&right),
+                )
+                .with_label(label(format!("object has type {}", left.type_()), &left)),
+            ),
+        })?;
         let struct_ = self
             .context
-            .find_struct(name)
+            .find_struct(&name)
             .unwrap_or_else(|| panic!("expected struct {} exists", name));
         let type_ = struct_.find_item(&right)?.type_().clone();
         Ok(access_struct(left, right, type_))
@@ -221,11 +217,12 @@ impl<'a, 'ctx> ExprFolder for SemanticAnalyzer<'a, 'ctx> {
         _: Self::Type,
     ) -> Self::Output {
         let object = self.infer(object)?;
-        let index = self.infer_and_unify(index, usize())?;
-        match collapse_links(object.type_().clone()).as_ref() {
-            Type::Array { type_, .. } => Ok(index_array(object, index, source, type_.clone())),
+        let index = self.infer_and_unify(index, &usize())?;
+        let type_ = with_collapsed_links(object.type_(), |type_| match type_.deref() {
+            Type::Array { type_, .. } => Ok(type_.clone()),
             _ => error(diagnostic("not an array", source)),
-        }
+        })?;
+        Ok(index_array(object, index, source, type_))
     }
 
     fn fold_call(
@@ -248,13 +245,14 @@ impl<'a, 'ctx> ExprFolder for SemanticAnalyzer<'a, 'ctx> {
                 return error(diagnostic("argument len differs", &path));
             }
             for (i, (t1, t2)) in arguments.iter().zip(expected).enumerate() {
-                unify(t1.type_().clone(), t2.clone()).map_err(|d| {
+                unify(t1.type_(), t2).map_err(|d| {
                     Error::new(
-                        d.with_label(label(
-                            format!("parameter {} expected type {}", i, t2),
-                            &path,
-                        ))
-                        .with_label(label(format!("but got {} instead", t1.type_()), t1)),
+                        diagnostic(d, source)
+                            .with_label(label(
+                                format!("parameter {} expected type {}", i, t2),
+                                &path,
+                            ))
+                            .with_label(label(format!("but got {} instead", t1.type_()), t1)),
                     )
                 })?;
             }
@@ -286,7 +284,9 @@ impl<'a, 'ctx> ExprFolder for SemanticAnalyzer<'a, 'ctx> {
             let expected = head.type_().clone();
             typed_fields.push(head);
             for field in tail {
-                let field = self.infer_and_unify(field, expected.clone())?;
+                let field = self.infer(field)?;
+                unify(field.type_(), &expected)
+                    .map_err(|m| SemanticAnalyzer::not_unified(m, &field))?;
                 typed_fields.push(field)
             }
             (typed_fields, array(expected, size as u32))
@@ -312,8 +312,9 @@ impl<'a, 'ctx> ExprFolder for SemanticAnalyzer<'a, 'ctx> {
             .clone();
         for (name, expr) in fields {
             let item = struct_interface.find_item(&name)?;
-            let expected = item.type_().clone();
+            let expected = item.type_();
             let expr = self.infer_and_unify(expr, expected)?;
+            unify(expr.type_(), expected).map_err(|m| SemanticAnalyzer::not_unified(m, &expr))?;
             folded.push((name, expr));
         }
         Ok(create_struct(path.mangle(mangled), folded, source, type_))
@@ -337,9 +338,9 @@ impl<'a, 'ctx> ExprFolder for SemanticAnalyzer<'a, 'ctx> {
         // Check if the return type of both branches match
         let if_type = if_branch.type_();
         let else_type = else_branch.type_();
-        unify(else_type.clone(), if_type.clone()).map_err(|d| {
+        unify(else_type, if_type).map_err(|d| {
             Error::new(
-                d.with_label(primary(source))
+                diagnostic(d, source)
                     .with_label(label(format!("if branch has type {}", if_type), &if_branch))
                     .with_label(label(
                         format!("else branch has type {}", else_type),
@@ -534,15 +535,14 @@ impl<'a, 'b, 'ctx> TypedExprVisitor<'a> for SemanticAnalyzer<'b, 'ctx> {
     }
 
     fn visit_literal(&mut self, value: &'a Origin<Literal>, type_: &'a Self::Type) -> Self::Output {
-        match value.kind() {
+        with_collapsed_links(type_, |type_| match value.kind() {
             Literal::Int(_) => {
                 if type_.is_unbound() {
                     Err(Error::from(vec![
-                        diagnostic("size of AnyInt could not be infered", value.source())
-                            .with_label(label(
-                                "exact size (e.g. i64) must be known here",
-                                value.source(),
-                            )),
+                        diagnostic("type annotations needed", value.source()).with_label(label(
+                            "exact size (e.g. i64) must be known here",
+                            value.source(),
+                        )),
                         Diagnostic::help()
                             .with_message("bind the expression with let to a congrete type")
                             .with_label(primary(value.source())),
@@ -559,11 +559,10 @@ impl<'a, 'b, 'ctx> TypedExprVisitor<'a> for SemanticAnalyzer<'b, 'ctx> {
             Literal::Float(_) => {
                 if type_.is_unbound() {
                     Err(Error::from(vec![
-                        diagnostic("size of AnyFloat could not be infered", value.source())
-                            .with_label(label(
-                                "exact size (e.g. f64) must be known here",
-                                value.source(),
-                            )),
+                        diagnostic("type annotations needed", value.source()).with_label(label(
+                            "exact size (e.g. f64) must be known here",
+                            value.source(),
+                        )),
                         Diagnostic::help()
                             .with_message("bind the expression with let to a congrete type")
                             .with_label(primary(value.source())),
@@ -578,7 +577,7 @@ impl<'a, 'b, 'ctx> TypedExprVisitor<'a> for SemanticAnalyzer<'b, 'ctx> {
                 }
             }
             _ => Ok(()),
-        }
+        })
     }
 
     fn visit_variable(&mut self, _: &'a Path, _: &'a Self::Type) -> Self::Output {

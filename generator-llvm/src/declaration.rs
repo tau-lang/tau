@@ -1,5 +1,6 @@
 use crate::LlvmCodeGen;
 use inkwell::types::{BasicMetadataTypeEnum, BasicType, BasicTypeEnum};
+use std::sync::Arc;
 use tau_core::{
     ast::{
         Identifier,
@@ -29,6 +30,8 @@ impl<'a, 'b, 'ctx> DeclVisitor<'a> for LlvmCodeGen<'b, 'ctx> {
             for decl in ast {
                 self.visit_decl(decl)?;
             }
+        } else {
+            eprintln!("Module does not exists. This may be a hard error in the future.");
         };
         Ok(())
     }
@@ -38,8 +41,18 @@ impl<'a, 'b, 'ctx> DeclVisitor<'a> for LlvmCodeGen<'b, 'ctx> {
     }
 
     fn visit_struct(&mut self, struct_: &'a StructDecl<Self::DeclType>, _: Source) -> Self::Output {
-        self.context
-            .opaque_struct_type(struct_.name.symbol().as_str());
+        let name = struct_.name.symbol();
+
+        self.context.opaque_struct_type(name.as_str());
+
+        let indices = struct_
+            .fields
+            .iter()
+            .enumerate()
+            .map(|(index, (name, _))| (name.symbol(), index as u32))
+            .collect();
+        self.structs.insert(name, Arc::new(indices));
+
         Ok(())
     }
 
@@ -140,20 +153,11 @@ impl<'a, 'ctx> DeclFolder for LlvmCodeGen<'a, 'ctx> {
             .map(|(_, type_)| self.fold_type(type_.resolved()))
             .collect::<Vec<BasicTypeEnum>>();
 
-        let indices = struct_
-            .fields
-            .iter()
-            .enumerate()
-            .map(|(index, (name, _))| (name.symbol(), index as u32))
-            .collect();
-
         let struct_type = self
             .context
             .get_struct_type(name.as_str())
             .expect("opaque type exists");
         struct_type.set_body(&fields, false);
-
-        self.structs.insert(name, indices);
         Ok(())
     }
 

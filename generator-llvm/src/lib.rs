@@ -9,7 +9,7 @@ use inkwell::{
     types::{BasicType, BasicTypeEnum},
     values::{BasicValue, BasicValueEnum, FunctionValue, PointerValue},
 };
-use std::{collections::HashMap, path::Path};
+use std::{collections::HashMap, path::Path, sync::Arc};
 use symbol_table::GlobalSymbol;
 use tau_core::{
     ast::{
@@ -19,7 +19,7 @@ use tau_core::{
     },
     context::Context as TauContext,
     error::DynResult,
-    type_::{Primitive, Type, TypeVar, Typed},
+    type_::{Primitive, Type, TypeVar, Typed, environment::mangle},
 };
 
 mod declaration;
@@ -34,7 +34,7 @@ pub struct LlvmCodeGen<'a, 'ctx> {
 
     machine: TargetMachine,
     variables: HashMap<GlobalSymbol, PointerValue<'ctx>>,
-    structs: HashMap<GlobalSymbol, HashMap<GlobalSymbol, u32>>,
+    structs: HashMap<GlobalSymbol, Arc<HashMap<GlobalSymbol, u32>>>,
     fn_value: Option<FunctionValue<'ctx>>,
     /// Stack of all scopes. Each scope tracks if it has already returned.
     scopes: Vec<bool>,
@@ -159,7 +159,7 @@ impl<'a, 'ctx> LlvmCodeGen<'a, 'ctx> {
             Type::Named { name, .. } => self
                 .module
                 .get_struct_type(name.as_str())
-                .unwrap_or_else(|| panic!("struct {name} exists"))
+                .unwrap_or_else(|| panic!("struct {} exists", mangle::demangle(name.as_str())))
                 .as_basic_type_enum(),
             Type::Var { type_: lock } => match lock.try_read() {
                 Ok(type_var) => match &*type_var {

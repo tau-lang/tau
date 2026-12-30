@@ -33,28 +33,28 @@ pub mod mangle {
         let mut len = 0;
         let mut state = Option::None;
 
-        // prefix _TN
         mangled
             .chars()
-            .skip(3)
-            .filter_map(|c| match &mut state {
-                None => {
-                    if let Some(d) = c.to_digit(10) {
-                        len *= 10;
-                        len += d;
-                    } else {
-                        let mut buf = String::with_capacity(len as usize);
+            .skip(3) // prefix _TN
+            .filter_map(|c| {
+                match &mut state {
+                    None => {
+                        if let Some(d) = c.to_digit(10) {
+                            len *= 10;
+                            len += d;
+                        } else {
+                            let mut buf = String::with_capacity(len as usize);
+                            buf.push(c);
+                            state = Some(buf);
+                            len -= 1;
+                        }
+                    }
+                    Some(buf) => {
                         buf.push(c);
-                        state = Some(buf);
                         len -= 1;
                     }
-                    None
                 }
-                Some(buf) => {
-                    buf.push(c);
-                    len -= 1;
-                    if len == 0 { state.take() } else { None }
-                }
+                if len == 0 { state.take() } else { None }
             })
             .collect::<Vec<_>>()
             .join("::")
@@ -95,7 +95,6 @@ pub trait Namespace: Debug + Named {
     fn items(&self) -> &Scope;
 
     fn not_found(&self, name: &Identifier) -> Error {
-        dbg!(self.name(), name);
         let message = if self.items().is_empty() {
             format!("item not found, {} is empty", self.name())
         } else {
@@ -388,8 +387,6 @@ impl Environment {
                     return Ok(value);
                 }
             }
-
-            dbg!(&self.scopes);
 
             self.module().find_item(path.name())
         }
